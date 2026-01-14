@@ -1,0 +1,50 @@
+name: Helm CI (Lint, Render, Validate, Policy)
+
+#run below steps  on pull requests and pushes to main branch
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+concurrency:
+  group: helm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  helm-validate:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: YAML lint
+      uses: ibiqlik/action-yamllint@v3
+      with:
+        file_or_dir: charts
+
+    - name: Helm lint
+      run: helm lint charts/flagops-backend
+
+    - name: Render manifests
+      run: |
+        helm template flagops charts/flagops-backend > rendered.yaml
+
+    - name: Install kubeconform
+      run: |
+        curl -L https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+        sudo mv kubeconform /usr/local/bin/
+
+    - name: Kubernetes schema validation (strict)
+      run: |
+        kubeconform -strict -ignore-missing-schemas rendered.yaml
+
+    - name: Install Kyverno CLI
+      uses: kyverno/kyverno-cli-action@v1.16.1
+      with:
+        command: version
+
+    - name: Policy validation (Kyverno)
+      run: |
+        kyverno apply ../FlagOps-Policies/kyverno -r rendered.yaml
